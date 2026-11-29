@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DarkWave Player</string>
+
+    <string name="nav_player">Плеер</string>
+    <string name="nav_library">Все файлы</string>
+    <string name="nav_playlists">Плейлисты</string>
+
+    <string name="no_track_title">Нет активного трека</string>
+    <string name="no_track_subtitle">Добавьте музыку или аудиокниги</string>
+
+    <string name="add_files">Добавить файлы</string>
+    <string name="add_folder">Добавить папку</string>
+    <string name="create_playlist">Создать плейлист</string>
+    <string name="search_hint">Поиск по трекам и книгам…</string>
+
+    <string name="repeat_mode_off">1 раз до конца</string>
+    <string name="repeat_mode_all">Повтор плейлиста</string>
+    <string name="repeat_mode_one">Повтор трека</string>
+
+    <string name="shuffle_on">Случайно: ВКЛ</string>
+    <string name="shuffle_off">Случайно: ВЫКЛ</string>
+
+    <string name="speed_title">Скорость воспроизведения</string>
+    <string name="speed_reset">Сбросить (1.0x)</string>
+    <string name="queue_title">Очередь воспроизведения</string>
+
+    <string name="base_playlist_badge">Базовый</string>
+    <string name="playlist_name_hint">Название плейлиста</string>
+    <string name="save">Сохранить</string>
+    <string name="cancel">Отмена</string>
+    <string name="create">Создать</string>
+    <string name="delete">Удалить</string>
+    <string name="rename">Переименовать</string>
+    <string name="play_all">Играть</string>
+    <string name="shuffle_play">Перемешать</string>
+    <string name="add_from_library">Из библиотеки</string>
+    <string name="empty_library">Библиотека пуста.\nНажмите «Добавить файлы» или «Добавить папку»,\nлибо откройте аудиофайл из другого приложения.</string>
+    <string name="empty_playlist">Плейлист пока пуст.\nДобавьте треки из библиотеки или с устройства.</string>
+</resources>
+
