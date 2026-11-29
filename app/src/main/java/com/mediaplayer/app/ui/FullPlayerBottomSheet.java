@@ -1,5 +1,6 @@
 package com.mediaplayer.app.ui;
 
+import android.app.Dialog;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -8,29 +9,38 @@ import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
-import androidx.fragment.app.Fragment;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.Player;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
+import com.google.android.material.bottomsheet.BottomSheetDialogFragment;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.chip.Chip;
 import com.google.android.material.chip.ChipGroup;
 import com.google.android.material.slider.Slider;
 import com.mediaplayer.app.R;
 import com.mediaplayer.app.data.DatabaseHelper;
+import com.mediaplayer.app.data.LibraryRepository;
+import com.mediaplayer.app.model.Track;
 import com.mediaplayer.app.player.MediaItemMapper;
 import com.mediaplayer.app.player.PlayerViewModel;
 import com.mediaplayer.app.ui.adapter.QueueAdapter;
@@ -39,19 +49,28 @@ import com.mediaplayer.app.util.TimeUtils;
 import java.io.File;
 import java.util.List;
 
-public class PlayerFragment extends Fragment {
+public class FullPlayerBottomSheet extends BottomSheetDialogFragment {
 
+    public static final String TAG = "full_player_sheet";
+
+    private LibraryRepository repository;
     private PlayerViewModel playerViewModel;
 
     private TextView textPlaylistSource;
     private TextView textQueuePos;
     private TextView textFormatBadge;
+    private View coverCard;
     private ImageView imageCover;
     private TextView textTitle;
     private TextView textArtist;
     private SeekBar seekBar;
     private TextView textCurrentTime;
     private TextView textTotalTime;
+
+    private ImageButton btnCollapse;
+    private LinearLayout btnToggleAudiobook;
+    private ImageView iconAudiobook;
+    private TextView textAudiobookToggle;
 
     private ImageButton btnPrevious;
     private ImageButton btnReplay10;
@@ -72,6 +91,34 @@ public class PlayerFragment extends Fragment {
     private TextView textSpeed;
     private MaterialButton btnQuickAddFiles;
 
+    private long activeTrackId = -1L;
+    private boolean activeTrackIsAudiobook = false;
+
+    @NonNull
+    @Override
+    public Dialog onCreateDialog(@Nullable Bundle savedInstanceState) {
+        BottomSheetDialog dialog = (BottomSheetDialog) super.onCreateDialog(savedInstanceState);
+        dialog.setOnShowListener(d -> {
+            FrameLayout bottomSheet = dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+            if (bottomSheet != null) {
+                bottomSheet.setBackgroundColor(ContextCompat.getColor(requireContext(), R.color.bg_primary));
+                ViewGroup.LayoutParams lp = bottomSheet.getLayoutParams();
+                lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+                bottomSheet.setLayoutParams(lp);
+
+                BottomSheetBehavior<FrameLayout> behavior = BottomSheetBehavior.from(bottomSheet);
+                behavior.setSkipCollapsed(true);
+                behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
+                behavior.setDraggable(true);
+            }
+            Window window = dialog.getWindow();
+            if (window != null) {
+                window.setNavigationBarColor(ContextCompat.getColor(requireContext(), R.color.bg_primary));
+            }
+        });
+        return dialog;
+    }
+
     @Nullable
     @Override
     public View onCreateView(
@@ -85,7 +132,14 @@ public class PlayerFragment extends Fragment {
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
+        repository = LibraryRepository.getInstance(requireContext());
         playerViewModel = new ViewModelProvider(requireActivity()).get(PlayerViewModel.class);
+
+        ViewCompat.setOnApplyWindowInsetsListener(view, (v, insets) -> {
+            Insets sys = insets.getInsets(WindowInsetsCompat.Type.systemBars());
+            v.setPadding(0, sys.top, 0, sys.bottom);
+            return insets;
+        });
 
         bindViews(view);
         setupListeners();
@@ -93,9 +147,15 @@ public class PlayerFragment extends Fragment {
     }
 
     private void bindViews(View view) {
+        btnCollapse = view.findViewById(R.id.btn_collapse_player);
         textPlaylistSource = view.findViewById(R.id.text_playlist_source);
         textQueuePos = view.findViewById(R.id.text_track_position_in_queue);
         textFormatBadge = view.findViewById(R.id.text_format_badge);
+        btnToggleAudiobook = view.findViewById(R.id.btn_toggle_audiobook);
+        iconAudiobook = view.findViewById(R.id.icon_audiobook);
+        textAudiobookToggle = view.findViewById(R.id.text_audiobook_toggle);
+
+        coverCard = view.findViewById(R.id.cover_card);
         imageCover = view.findViewById(R.id.image_cover);
         textTitle = view.findViewById(R.id.text_title);
         textArtist = view.findViewById(R.id.text_artist);
@@ -124,11 +184,44 @@ public class PlayerFragment extends Fragment {
     }
 
     private void setupListeners() {
+        btnCollapse.setOnClickListener(v -> dismiss());
         btnPlayPause.setOnClickListener(v -> playerViewModel.togglePlayPause());
         btnPrevious.setOnClickListener(v -> playerViewModel.seekToPrevious());
         btnNext.setOnClickListener(v -> playerViewModel.seekToNext());
         btnReplay10.setOnClickListener(v -> playerViewModel.seekBack10());
         btnForward10.setOnClickListener(v -> playerViewModel.seekForward10());
+
+        HorizontalTrackSwipeHelper.attach(coverCard, new HorizontalTrackSwipeHelper.Callback() {
+            @Override
+            public void onSwipeLeftNext() {
+                playerViewModel.seekToNext();
+            }
+
+            @Override
+            public void onSwipeRightPrev() {
+                playerViewModel.seekToPrevious();
+            }
+
+            @Override
+            public void onTap() {
+                playerViewModel.togglePlayPause();
+            }
+        });
+
+        btnToggleAudiobook.setOnClickListener(v -> {
+            if (activeTrackId <= 0) return;
+            boolean nextState = !activeTrackIsAudiobook;
+            repository.setTrackAudiobookAsync(activeTrackId, nextState, () -> {
+                if (!isAdded()) return;
+                activeTrackIsAudiobook = nextState;
+                renderAudiobookToggle(nextState);
+                Toast.makeText(
+                        requireContext(),
+                        nextState ? "Отмечено как аудиокнига (прогресс сохраняется)" : "Отметка аудиокниги снята",
+                        Toast.LENGTH_SHORT
+                ).show();
+            });
+        });
 
         btnShuffle.setOnClickListener(v -> playerViewModel.toggleShuffle());
         btnRepeat.setOnClickListener(v -> playerViewModel.cycleRepeatMode());
@@ -136,6 +229,7 @@ public class PlayerFragment extends Fragment {
         btnQueue.setOnClickListener(v -> showQueueBottomSheet());
 
         btnQuickAddFiles.setOnClickListener(v -> {
+            dismiss();
             if (getActivity() instanceof MainHost) {
                 ((MainHost) getActivity()).openFilePicker(DatabaseHelper.BASE_PLAYLIST_ID);
             }
@@ -165,9 +259,20 @@ public class PlayerFragment extends Fragment {
     private void observeViewModel() {
         playerViewModel.getCurrentMediaItem().observe(getViewLifecycleOwner(), this::renderMediaItem);
 
-        playerViewModel.getIsPlaying().observe(getViewLifecycleOwner(), playing -> {
-            btnPlayPause.setImageResource(Boolean.TRUE.equals(playing) ? R.drawable.ic_pause : R.drawable.ic_play);
+        repository.getBaseTracksLiveData().observe(getViewLifecycleOwner(), tracks -> {
+            if (activeTrackId > 0 && tracks != null) {
+                for (Track t : tracks) {
+                    if (t.getId() == activeTrackId) {
+                        activeTrackIsAudiobook = t.isAudiobook();
+                        renderAudiobookToggle(activeTrackIsAudiobook);
+                        break;
+                    }
+                }
+            }
         });
+
+        playerViewModel.getIsPlaying().observe(getViewLifecycleOwner(), playing ->
+                btnPlayPause.setImageResource(Boolean.TRUE.equals(playing) ? R.drawable.ic_pause : R.drawable.ic_play));
 
         playerViewModel.getDurationMs().observe(getViewLifecycleOwner(), duration -> {
             long safeDur = duration != null ? Math.max(0L, duration) : 0L;
@@ -195,6 +300,9 @@ public class PlayerFragment extends Fragment {
 
     private void renderMediaItem(@Nullable MediaItem item) {
         if (item == null) {
+            activeTrackId = -1L;
+            activeTrackIsAudiobook = false;
+            btnToggleAudiobook.setVisibility(View.GONE);
             textTitle.setText(R.string.no_track_title);
             textArtist.setText(R.string.no_track_subtitle);
             textPlaylistSource.setText(DatabaseHelper.BASE_PLAYLIST_NAME);
@@ -205,6 +313,22 @@ public class PlayerFragment extends Fragment {
         }
 
         btnQuickAddFiles.setVisibility(View.GONE);
+        btnToggleAudiobook.setVisibility(View.VISIBLE);
+        activeTrackId = MediaItemMapper.getTrackId(item);
+        activeTrackIsAudiobook = MediaItemMapper.isAudiobook(item);
+
+        // Sync latest audiobook status from library repository cache
+        List<Track> baseTracks = repository.getBaseTracksLiveData().getValue();
+        if (baseTracks != null) {
+            for (Track t : baseTracks) {
+                if (t.getId() == activeTrackId) {
+                    activeTrackIsAudiobook = t.isAudiobook();
+                    break;
+                }
+            }
+        }
+        renderAudiobookToggle(activeTrackIsAudiobook);
+
         CharSequence title = item.mediaMetadata.title;
         CharSequence artist = item.mediaMetadata.artist;
         textTitle.setText(!TextUtils.isEmpty(title) ? title : "Без названия");
@@ -228,6 +352,18 @@ public class PlayerFragment extends Fragment {
             }
         }
         showPlaceholderArtwork();
+    }
+
+    private void renderAudiobookToggle(boolean isAudiobook) {
+        int color = ContextCompat.getColor(
+                requireContext(),
+                isAudiobook ? R.color.accent_secondary : R.color.text_secondary
+        );
+        iconAudiobook.setImageTintList(ColorStateList.valueOf(color));
+        textAudiobookToggle.setTextColor(color);
+        btnToggleAudiobook.setBackgroundTintList(isAudiobook
+                ? ColorStateList.valueOf(ContextCompat.getColor(requireContext(), R.color.accent_container))
+                : null);
     }
 
     private void showPlaceholderArtwork() {

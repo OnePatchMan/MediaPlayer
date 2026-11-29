@@ -115,9 +115,6 @@ public class PlaylistDetailFragment extends Fragment {
                 return;
             }
             playerViewModel.playPlaylist(playlistId, false);
-            if (getActivity() instanceof MainHost) {
-                ((MainHost) getActivity()).switchToPlayerTab();
-            }
         });
 
         view.findViewById(R.id.btn_shuffle_play).setOnClickListener(v -> {
@@ -126,9 +123,6 @@ public class PlaylistDetailFragment extends Fragment {
                 return;
             }
             playerViewModel.playPlaylist(playlistId, true);
-            if (getActivity() instanceof MainHost) {
-                ((MainHost) getActivity()).switchToPlayerTab();
-            }
         });
 
         btnAddFromLibrary.setOnClickListener(v ->
@@ -147,8 +141,18 @@ public class PlaylistDetailFragment extends Fragment {
         });
 
         repository.getPlaylistsLiveData().observe(getViewLifecycleOwner(), playlists -> reloadPlaylistData());
+        repository.getBaseTracksLiveData().observe(getViewLifecycleOwner(), tracks -> reloadPlaylistData());
+        repository.getTrackPositionsLiveData().observe(getViewLifecycleOwner(), positions ->
+                adapter.setTrackPositions(positions));
+
         playerViewModel.getCurrentTrackId().observe(getViewLifecycleOwner(), id ->
                 adapter.setActiveTrackId(id != null ? id : -1L));
+        playerViewModel.getPositionMs().observe(getViewLifecycleOwner(), pos -> {
+            Long dur = playerViewModel.getDurationMs().getValue();
+            if (pos != null) {
+                adapter.updateActivePlaybackProgress(pos, dur != null ? dur : 0L);
+            }
+        });
 
         reloadPlaylistData();
     }
@@ -176,10 +180,8 @@ public class PlaylistDetailFragment extends Fragment {
     private void playFromIndex(int index) {
         if (playlistTracks.isEmpty()) return;
         String name = currentPlaylist != null ? currentPlaylist.getName() : DatabaseHelper.BASE_PLAYLIST_NAME;
+        // Start playback without opening full-screen player
         playerViewModel.playTracks(playlistTracks, index, playlistId, name);
-        if (getActivity() instanceof MainHost) {
-            ((MainHost) getActivity()).switchToPlayerTab();
-        }
     }
 
     private void showPlaylistOptionsMenu(View anchor) {
@@ -221,6 +223,11 @@ public class PlaylistDetailFragment extends Fragment {
         }
         popup.getMenu().add(0, 4, 3, "Добавить в плейлист");
         popup.getMenu().add(0, 5, 4,
+                track.isAudiobook() ? "Снять отметку аудиокниги" : "Отметить как аудиокнигу");
+        if (track.isAudiobook() && track.getLastPositionMs() > 0) {
+            popup.getMenu().add(0, 6, 5, "Сбросить прогресс книги");
+        }
+        popup.getMenu().add(0, 7, 6,
                 playlistId == DatabaseHelper.BASE_PLAYLIST_ID ? "Удалить из библиотеки" : "Удалить из плейлиста");
 
         popup.setOnMenuItemClickListener(item -> {
@@ -240,6 +247,25 @@ public class PlaylistDetailFragment extends Fragment {
                 PlaylistDialogs.showAddTrackToPlaylistDialog(requireContext(), repository, track);
                 return true;
             } else if (id == 5) {
+                boolean next = !track.isAudiobook();
+                repository.setTrackAudiobookAsync(track.getId(), next, () -> {
+                    if (isAdded()) {
+                        Toast.makeText(
+                                requireContext(),
+                                next ? "Отмечено как аудиокнига" : "Отметка аудиокниги снята",
+                                Toast.LENGTH_SHORT
+                        ).show();
+                    }
+                });
+                return true;
+            } else if (id == 6) {
+                repository.resetTrackPositionAsync(track.getId(), () -> {
+                    if (isAdded()) {
+                        Toast.makeText(requireContext(), "Прогресс сброшен", Toast.LENGTH_SHORT).show();
+                    }
+                });
+                return true;
+            } else if (id == 7) {
                 repository.removeTrackFromPlaylist(playlistId, track.getId(), this::reloadPlaylistData);
                 return true;
             }
@@ -248,4 +274,3 @@ public class PlaylistDetailFragment extends Fragment {
         popup.show();
     }
 }
-

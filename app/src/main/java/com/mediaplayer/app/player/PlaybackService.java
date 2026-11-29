@@ -55,7 +55,7 @@ public class PlaybackService extends MediaSessionService {
     private final Runnable savePositionRunnable = new Runnable() {
         @Override
         public void run() {
-            saveCurrentPlaybackPosition();
+            saveCurrentPlaybackPosition(false);
             if (exoPlayer != null && exoPlayer.isPlaying()) {
                 handler.postDelayed(this, 2000L);
             }
@@ -135,13 +135,43 @@ public class PlaybackService extends MediaSessionService {
             }
 
             @Override
+            public void onPositionDiscontinuity(
+                    @NonNull Player.PositionInfo oldPosition,
+                    @NonNull Player.PositionInfo newPosition,
+                    int reason
+            ) {
+                if (oldPosition.mediaItem != null
+                        && (oldPosition.mediaItemIndex != newPosition.mediaItemIndex
+                        || reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION)) {
+                    long oldTrackId = MediaItemMapper.getTrackId(oldPosition.mediaItem);
+                    if (oldTrackId > 0) {
+                        repository.updateTrackPositionAsync(oldTrackId, oldPosition.positionMs, 0L, true);
+                    }
+                }
+            }
+
+            @Override
             public void onMediaItemTransition(@Nullable MediaItem mediaItem, int reason) {
-                saveCurrentPlaybackPosition();
                 if (mediaItem != null) {
                     long trackId = MediaItemMapper.getTrackId(mediaItem);
                     long playlistId = MediaItemMapper.getPlaylistId(mediaItem);
                     if (trackId > 0) prefs.setLastTrackId(trackId);
                     if (playlistId > 0) prefs.setLastPlaylistId(playlistId);
+
+                    if (trackId > 0 && (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK
+                            || reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)) {
+                        repository.getTrackByIdAsync(trackId, track -> {
+                            if (exoPlayer == null || track == null || !track.isAudiobook()) return;
+                            MediaItem active = exoPlayer.getCurrentMediaItem();
+                            if (active == null || MediaItemMapper.getTrackId(active) != trackId) return;
+                            long saved = track.getLastPositionMs();
+                            long dur = track.getDurationMs() > 0 ? track.getDurationMs() : exoPlayer.getDuration();
+                            if (saved > 0 && (dur <= 0 || saved < dur - 3000L)
+                                    && exoPlayer.getCurrentPosition() < 2000L) {
+                                exoPlayer.seekTo(saved);
+                            }
+                        });
+                    }
                 }
             }
 
@@ -151,14 +181,16 @@ public class PlaybackService extends MediaSessionService {
                 if (isPlaying) {
                     handler.postDelayed(savePositionRunnable, 2000L);
                 } else {
-                    saveCurrentPlaybackPosition();
+                    saveCurrentPlaybackPosition(true);
                 }
             }
 
             @Override
             public void onPlaybackStateChanged(int playbackState) {
                 if (playbackState == Player.STATE_ENDED) {
-                    saveCurrentPlaybackPosition();
+                    saveCurrentPlaybackPosition(true);
+                } else if (playbackState == Player.STATE_READY) {
+                    saveCurrentPlaybackPosition(false);
                 }
             }
         });
@@ -262,16 +294,17 @@ public class PlaybackService extends MediaSessionService {
         });
     }
 
-    private void saveCurrentPlaybackPosition() {
+    private void saveCurrentPlaybackPosition(boolean refreshPlaylists) {
         if (exoPlayer == null || exoPlayer.getMediaItemCount() == 0) return;
         MediaItem current = exoPlayer.getCurrentMediaItem();
         if (current == null) return;
         long pos = Math.max(0L, exoPlayer.getCurrentPosition());
+        long dur = Math.max(0L, exoPlayer.getDuration());
         long trackId = MediaItemMapper.getTrackId(current);
         long playlistId = MediaItemMapper.getPlaylistId(current);
         if (trackId > 0) {
             prefs.setLastTrackId(trackId);
-            repository.updateTrackPositionAsync(trackId, pos);
+            repository.updateTrackPositionAsync(trackId, pos, dur, refreshPlaylists);
         }
         if (playlistId > 0) {
             prefs.setLastPlaylistId(playlistId);
@@ -299,7 +332,7 @@ public class PlaybackService extends MediaSessionService {
     @Override
     public void onDestroy() {
         handler.removeCallbacks(savePositionRunnable);
-        saveCurrentPlaybackPosition();
+        saveCurrentPlaybackPosition(true);
         if (mediaSession != null) {
             mediaSession.release();
             mediaSession = null;

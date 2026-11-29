@@ -23,6 +23,7 @@ public final class MediaItemMapper {
     public static final String EXTRA_FORMAT_LABEL = "extra_format_label";
     public static final String EXTRA_COVER_PATH = "extra_cover_path";
     public static final String EXTRA_DURATION_MS = "extra_duration_ms";
+    public static final String EXTRA_IS_AUDIOBOOK = "extra_is_audiobook";
 
     private MediaItemMapper() {
     }
@@ -36,6 +37,7 @@ public final class MediaItemMapper {
         extras.putString(EXTRA_FORMAT_LABEL, track.getFormatLabel() != null ? track.getFormatLabel() : "AUDIO");
         extras.putString(EXTRA_COVER_PATH, track.getCoverPath());
         extras.putLong(EXTRA_DURATION_MS, track.getDurationMs());
+        extras.putBoolean(EXTRA_IS_AUDIOBOOK, track.isAudiobook());
 
         MediaMetadata.Builder metaBuilder = new MediaMetadata.Builder()
                 .setTitle(track.getTitle())
@@ -105,6 +107,11 @@ public final class MediaItemMapper {
     public static String getCoverPath(@Nullable MediaItem item) {
         if (item == null || item.mediaMetadata.extras == null) return null;
         return item.mediaMetadata.extras.getString(EXTRA_COVER_PATH, null);
+    }
+
+    public static boolean isAudiobook(@Nullable MediaItem item) {
+        if (item == null || item.mediaMetadata.extras == null) return false;
+        return item.mediaMetadata.extras.getBoolean(EXTRA_IS_AUDIOBOOK, false);
     }
 }
 

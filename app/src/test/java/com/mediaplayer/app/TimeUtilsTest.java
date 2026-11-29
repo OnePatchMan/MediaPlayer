@@ -1,5 +1,6 @@
 package com.mediaplayer.app;
 
+import com.mediaplayer.app.model.Track;
 import com.mediaplayer.app.util.TimeUtils;
 
 import org.junit.Test;
@@ -25,5 +26,12 @@ public class TimeUtilsTest {
         assertEquals("0.75x", TimeUtils.formatSpeed(0.75f));
         assertEquals("2.0x", TimeUtils.formatSpeed(2.0f));
     }
-}
 
+    @Test
+    public void trackProgressPercent_boundsAndRounding() {
+        assertEquals(0, Track.computeProgressPercent(0, 100_000));
+        assertEquals(0, Track.computeProgressPercent(5_000, 0));
+        assertEquals(25, Track.computeProgressPercent(25_000, 100_000));
+        assertEquals(100, Track.computeProgressPercent(150_000, 100_000));
+    }
+}

@@ -26,6 +26,7 @@ import com.mediaplayer.app.model.Track;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutionException;
 
 public class PlayerViewModel extends AndroidViewModel {
@@ -267,9 +268,55 @@ public class PlayerViewModel extends AndroidViewModel {
             pendingControllerAction = () -> playTracks(tracks, startIndex, playlistId, playlistName);
             return;
         }
+        // Save current track position before switching
+        MediaItem prevItem = controller.getCurrentMediaItem();
+        if (prevItem != null) {
+            long prevId = MediaItemMapper.getTrackId(prevItem);
+            if (prevId > 0) {
+                repository.updateTrackPositionAsync(
+                        prevId,
+                        Math.max(0L, controller.getCurrentPosition()),
+                        Math.max(0L, controller.getDuration()),
+                        true
+                );
+            }
+        }
+
         int safeIndex = Math.max(0, Math.min(startIndex, tracks.size() - 1));
+        Track target = tracks.get(safeIndex);
+
+        // If tapping the currently loaded track in the same playlist, just ensure playback
+        if (prevItem != null
+                && MediaItemMapper.getTrackId(prevItem) == target.getId()
+                && MediaItemMapper.getPlaylistId(prevItem) == playlistId
+                && controller.getMediaItemCount() > 0) {
+            if (!controller.isPlaying()) {
+                if (controller.getPlaybackState() == Player.STATE_ENDED) {
+                    controller.seekTo(0L);
+                }
+                controller.play();
+            }
+            return;
+        }
+
+        long startPos = 0L;
+        if (target.isAudiobook()) {
+            long saved = target.getLastPositionMs();
+            Map<Long, Long> cache = repository.getTrackPositionsLiveData().getValue();
+            if (cache != null && cache.containsKey(target.getId())) {
+                Long cachedPos = cache.get(target.getId());
+                if (cachedPos != null) {
+                    saved = cachedPos;
+                }
+            }
+            long dur = target.getDurationMs();
+            if (saved > 0 && (dur <= 0 || saved < dur - 3000L)) {
+                startPos = saved;
+            }
+        }
+
         List<MediaItem> items = MediaItemMapper.toMediaItems(tracks, playlistId, playlistName);
-        controller.setMediaItems(items, safeIndex, 0L);
+        controller.setMediaItems(items, safeIndex, startPos);
         controller.prepare();
         controller.play();
     }
@@ -327,6 +374,13 @@ public class PlayerViewModel extends AndroidViewModel {
         long clamped = Math.max(0L, posMs);
         controller.seekTo(clamped);
         positionMs.setValue(clamped);
+        MediaItem cur = controller.getCurrentMediaItem();
+        if (cur != null) {
+            long trackId = MediaItemMapper.getTrackId(cur);
+            if (trackId > 0) {
+                repository.updateTrackPositionAsync(trackId, clamped, Math.max(0L, controller.getDuration()), false);
+            }
+        }
     }
 
     public void cycleRepeatMode() {

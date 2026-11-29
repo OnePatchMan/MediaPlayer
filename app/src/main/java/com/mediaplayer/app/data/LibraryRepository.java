@@ -34,9 +34,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -67,6 +69,8 @@ public class LibraryRepository {
     private final MutableLiveData<List<Track>> baseTracksLiveData = new MutableLiveData<>(new ArrayList<>());
     private final MutableLiveData<List<Playlist>> playlistsLiveData = new MutableLiveData<>(new ArrayList<>());
     private final MutableLiveData<Boolean> importingLiveData = new MutableLiveData<>(false);
+    private final MutableLiveData<Map<Long, Long>> trackPositionsLiveData = new MutableLiveData<>(new HashMap<>());
+    private final Map<Long, Long> positionCache = new HashMap<>();
 
     private final File coversDir;
     private final File importedAudioDir;
@@ -102,6 +106,10 @@ public class LibraryRepository {
 
     public LiveData<Boolean> getImportingLiveData() {
         return importingLiveData;
+    }
+
+    public LiveData<Map<Long, Long>> getTrackPositionsLiveData() {
+        return trackPositionsLiveData;
     }
 
     public void refreshAllAsync() {
@@ -287,6 +295,7 @@ public class LibraryRepository {
             cv.put("cover_path", meta.coverPath);
             cv.put("added_at", System.currentTimeMillis());
             cv.put("last_position_ms", 0L);
+            cv.put("is_audiobook", "M4B".equalsIgnoreCase(meta.formatLabel) ? 1 : 0);
 
             trackId = db.insert(DatabaseHelper.TABLE_TRACKS, null, cv);
             if (trackId <= 0) {
@@ -605,13 +614,71 @@ public class LibraryRepository {
         });
     }
 
-    public void updateTrackPositionAsync(long trackId, long positionMs) {
+    public void getTrackByIdAsync(long trackId, ResultCallback<Track> callback) {
+        dbExecutor.execute(() -> {
+            SQLiteDatabase db = dbHelper.getReadableDatabase();
+            Track track = queryTrackByIdSync(db, trackId);
+            mainHandler.post(() -> callback.onResult(track));
+        });
+    }
+
+    public void setTrackAudiobookAsync(long trackId, boolean isAudiobook, @Nullable Runnable onDone) {
         if (trackId <= 0) return;
         dbExecutor.execute(() -> {
             SQLiteDatabase db = dbHelper.getWritableDatabase();
             ContentValues cv = new ContentValues();
-            cv.put("last_position_ms", Math.max(0L, positionMs));
+            cv.put("is_audiobook", isAudiobook ? 1 : 0);
             db.update(DatabaseHelper.TABLE_TRACKS, cv, "id = ?", new String[]{String.valueOf(trackId)});
+            refreshAllSync();
+            if (onDone != null) {
+                mainHandler.post(onDone);
+            }
+        });
+    }
+
+    public void resetTrackPositionAsync(long trackId, @Nullable Runnable onDone) {
+        if (trackId <= 0) return;
+        dbExecutor.execute(() -> {
+            SQLiteDatabase db = dbHelper.getWritableDatabase();
+            ContentValues cv = new ContentValues();
+            cv.put("last_position_ms", 0L);
+            db.update(DatabaseHelper.TABLE_TRACKS, cv, "id = ?", new String[]{String.valueOf(trackId)});
+            synchronized (positionCache) {
+                positionCache.put(trackId, 0L);
+                trackPositionsLiveData.postValue(new HashMap<>(positionCache));
+            }
+            refreshAllSync();
+            if (onDone != null) {
+                mainHandler.post(onDone);
+            }
+        });
+    }
+
+    public void updateTrackPositionAsync(long trackId, long positionMs) {
+        updateTrackPositionAsync(trackId, positionMs, 0L, false);
+    }
+
+    public void updateTrackPositionAsync(long trackId, long positionMs, long knownDurationMs, boolean refreshPlaylists) {
+        if (trackId <= 0) return;
+        long clampedPos = Math.max(0L, positionMs);
+        synchronized (positionCache) {
+            positionCache.put(trackId, clampedPos);
+            trackPositionsLiveData.postValue(new HashMap<>(positionCache));
+        }
+        dbExecutor.execute(() -> {
+            SQLiteDatabase db = dbHelper.getWritableDatabase();
+            ContentValues cv = new ContentValues();
+            cv.put("last_position_ms", clampedPos);
+            if (knownDurationMs > 0) {
+                Track existing = queryTrackByIdSync(db, trackId);
+                if (existing != null && existing.getDurationMs() <= 0) {
+                    cv.put("duration_ms", knownDurationMs);
+                }
+            }
+            db.update(DatabaseHelper.TABLE_TRACKS, cv, "id = ?", new String[]{String.valueOf(trackId)});
+            if (refreshPlaylists) {
+                refreshAllSync();
+            }
         });
     }
 
@@ -747,7 +814,8 @@ public class LibraryRepository {
                 c.getString(c.getColumnIndexOrThrow("format_label")),
                 c.getString(c.getColumnIndexOrThrow("cover_path")),
                 c.getLong(c.getColumnIndexOrThrow("added_at")),
-                c.getLong(c.getColumnIndexOrThrow("last_position_ms"))
+                c.getLong(c.getColumnIndexOrThrow("last_position_ms")),
+                c.getInt(c.getColumnIndexOrThrow("is_audiobook")) == 1
         );
     }
 

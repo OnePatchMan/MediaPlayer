@@ -17,6 +17,7 @@ public class Track {
     private final String coverPath;
     private final long addedAt;
     private final long lastPositionMs;
+    private final boolean isAudiobook;
 
     public Track(
             long id,
@@ -29,7 +30,8 @@ public class Track {
             String formatLabel,
             @Nullable String coverPath,
             long addedAt,
-            long lastPositionMs
+            long lastPositionMs,
+            boolean isAudiobook
     ) {
         this.id = id;
         this.uri = uri;
@@ -42,6 +44,7 @@ public class Track {
         this.coverPath = coverPath;
         this.addedAt = addedAt;
         this.lastPositionMs = lastPositionMs;
+        this.isAudiobook = isAudiobook;
     }
 
     public long getId() {
@@ -89,6 +92,20 @@ public class Track {
         return lastPositionMs;
     }
 
+    public boolean isAudiobook() {
+        return isAudiobook;
+    }
+
+    public int getProgressPercent() {
+        return computeProgressPercent(lastPositionMs, durationMs);
+    }
+
+    public static int computeProgressPercent(long positionMs, long durationMs) {
+        if (durationMs <= 0 || positionMs <= 0) return 0;
+        long pct = Math.round((positionMs * 100.0) / durationMs);
+        return (int) Math.max(0L, Math.min(100L, pct));
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
@@ -97,6 +114,8 @@ public class Track {
         return id == track.id
                 && durationMs == track.durationMs
                 && addedAt == track.addedAt
+                && lastPositionMs == track.lastPositionMs
+                && isAudiobook == track.isAudiobook
                 && Objects.equals(uri, track.uri)
                 && Objects.equals(title, track.title)
                 && Objects.equals(artist, track.artist)
@@ -105,7 +124,6 @@ public class Track {
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, uri, title, artist, durationMs, coverPath, addedAt);
+        return Objects.hash(id, uri, title, artist, durationMs, coverPath, addedAt, lastPositionMs, isAudiobook);
     }
 }
-

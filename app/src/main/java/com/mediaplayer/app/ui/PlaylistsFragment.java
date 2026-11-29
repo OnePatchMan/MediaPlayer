@@ -83,9 +83,6 @@ public class PlaylistsFragment extends Fragment {
                     return true;
                 }
                 playerViewModel.playPlaylist(playlist.getId(), false);
-                if (getActivity() instanceof MainHost) {
-                    ((MainHost) getActivity()).switchToPlayerTab();
-                }
                 return true;
             } else if (id == 2 && !playlist.isBase()) {
                 PlaylistDialogs.showRenamePlaylistDialog(requireContext(), repository, playlist);
@@ -104,4 +101,3 @@ public class PlaylistsFragment extends Fragment {
         popup.show();
     }
 }
-

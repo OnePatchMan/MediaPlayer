@@ -32,9 +32,9 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentManager;
 import androidx.lifecycle.ViewModelProvider;
-import androidx.media3.common.MediaItem;
 
 import com.google.android.material.bottomnavigation.BottomNavigationView;
+import com.google.android.material.card.MaterialCardView;
 import com.mediaplayer.app.R;
 import com.mediaplayer.app.data.DatabaseHelper;
 import com.mediaplayer.app.data.LibraryRepository;
@@ -49,7 +49,6 @@ import java.util.List;
 
 public class MainActivity extends AppCompatActivity implements MainHost {
 
-    private static final String TAG_PLAYER = "tab_player";
     private static final String TAG_LIBRARY = "tab_library";
     private static final String TAG_PLAYLISTS = "tab_playlists";
 
@@ -57,15 +56,17 @@ public class MainActivity extends AppCompatActivity implements MainHost {
     private PlayerViewModel playerViewModel;
 
     private BottomNavigationView bottomNav;
-    private LinearLayout miniPlayerContainer;
+    private MaterialCardView miniPlayerContainer;
+    private LinearLayout miniSwipeContent;
     private ProgressBar miniProgress;
     private ImageView miniCover;
     private TextView miniTitle;
     private TextView miniArtist;
+    private ImageButton miniBtnPrev;
     private ImageButton miniBtnPlayPause;
+    private ImageButton miniBtnNext;
 
     private long pendingTargetPlaylistId = DatabaseHelper.BASE_PLAYLIST_ID;
-    private int currentTabId = R.id.nav_player;
 
     private final ActivityResultLauncher<String> notificationPermissionLauncher =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
@@ -87,7 +88,7 @@ public class MainActivity extends AppCompatActivity implements MainHost {
                     String msg = "Добавлено: " + PlaylistAdapter.formatTrackCount(tracks.size());
                     Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
 
-                    // Auto-start playback if nothing was loaded yet
+                    // Auto-load queue in mini-player if nothing is loaded yet
                     if (playerViewModel.getCurrentMediaItem().getValue() == null) {
                         repository.getTracksForPlaylistAsync(targetPid, playlistTracks -> {
                             if (!playlistTracks.isEmpty()) {
@@ -162,55 +163,69 @@ public class MainActivity extends AppCompatActivity implements MainHost {
     private void bindViews() {
         bottomNav = findViewById(R.id.bottom_nav);
         miniPlayerContainer = findViewById(R.id.mini_player_container);
+        miniSwipeContent = findViewById(R.id.mini_swipe_content);
         miniProgress = findViewById(R.id.mini_progress);
         miniCover = findViewById(R.id.mini_cover);
         miniTitle = findViewById(R.id.mini_title);
         miniArtist = findViewById(R.id.mini_artist);
+        miniBtnPrev = findViewById(R.id.mini_btn_prev);
         miniBtnPlayPause = findViewById(R.id.mini_btn_play_pause);
+        miniBtnNext = findViewById(R.id.mini_btn_next);
 
-        miniPlayerContainer.setOnClickListener(v -> switchToPlayerTab());
+        // Spotify-like gesture: swipe left/right to change track, tap to expand full player
+        HorizontalTrackSwipeHelper.attach(miniSwipeContent, new HorizontalTrackSwipeHelper.Callback() {
+            @Override
+            public void onSwipeLeftNext() {
+                playerViewModel.seekToNext();
+            }
+
+            @Override
+            public void onSwipeRightPrev() {
+                playerViewModel.seekToPrevious();
+            }
+
+            @Override
+            public void onTap() {
+                openFullPlayer();
+            }
+        });
+
+        miniBtnPrev.setOnClickListener(v -> playerViewModel.seekToPrevious());
         miniBtnPlayPause.setOnClickListener(v -> playerViewModel.togglePlayPause());
-        findViewById(R.id.mini_btn_replay10).setOnClickListener(v -> playerViewModel.seekBack10());
-        findViewById(R.id.mini_btn_next).setOnClickListener(v -> playerViewModel.seekToNext());
+        miniBtnNext.setOnClickListener(v -> playerViewModel.seekToNext());
     }
 
     private void setupNavigation(@Nullable Bundle savedInstanceState) {
         if (savedInstanceState == null) {
-            showTabFragment(R.id.nav_player);
+            bottomNav.setSelectedItemId(R.id.nav_library);
+            showTabFragment(R.id.nav_library);
         }
 
         bottomNav.setOnItemSelectedListener(item -> {
-            int itemId = item.getItemId();
-            showTabFragment(itemId);
+            showTabFragment(item.getItemId());
             return true;
         });
     }
 
     private void showTabFragment(int tabId) {
-        currentTabId = tabId;
         FragmentManager fm = getSupportFragmentManager();
         fm.popBackStack(null, FragmentManager.POP_BACK_STACK_INCLUSIVE);
 
         Fragment fragment;
         String tag;
-        if (tabId == R.id.nav_library) {
-            tag = TAG_LIBRARY;
-            fragment = fm.findFragmentByTag(tag);
-            if (fragment == null) fragment = new LibraryFragment();
-        } else if (tabId == R.id.nav_playlists) {
+        if (tabId == R.id.nav_playlists) {
             tag = TAG_PLAYLISTS;
             fragment = fm.findFragmentByTag(tag);
             if (fragment == null) fragment = new PlaylistsFragment();
         } else {
-            tag = TAG_PLAYER;
+            tag = TAG_LIBRARY;
             fragment = fm.findFragmentByTag(tag);
-            if (fragment == null) fragment = new PlayerFragment();
+            if (fragment == null) fragment = new LibraryFragment();
         }
 
         fm.beginTransaction()
                 .replace(R.id.fragment_container, fragment, tag)
                 .commit();
-        updateMiniPlayerVisibility();
     }
 
     private void observeMiniPlayer() {
@@ -219,6 +234,7 @@ public class MainActivity extends AppCompatActivity implements MainHost {
                 miniPlayerContainer.setVisibility(View.GONE);
                 return;
             }
+            miniPlayerContainer.setVisibility(View.VISIBLE);
             CharSequence title = item.mediaMetadata.title;
             CharSequence artist = item.mediaMetadata.artist;
             miniTitle.setText(!TextUtils.isEmpty(title) ? title : "Без названия");
@@ -231,13 +247,10 @@ public class MainActivity extends AppCompatActivity implements MainHost {
                     miniCover.setPadding(0, 0, 0, 0);
                     miniCover.setImageTintList(null);
                     miniCover.setImageBitmap(bmp);
-                } else {
-                    setMiniPlaceholderCover();
+                    return;
                 }
-            } else {
-                setMiniPlaceholderCover();
             }
-            updateMiniPlayerVisibility();
+            setMiniPlaceholderCover();
         });
 
         playerViewModel.getIsPlaying().observe(this, playing ->
@@ -269,12 +282,6 @@ public class MainActivity extends AppCompatActivity implements MainHost {
         miniProgress.setProgress(p);
     }
 
-    private void updateMiniPlayerVisibility() {
-        boolean hasTrack = playerViewModel.getCurrentMediaItem().getValue() != null;
-        boolean onPlayerTab = currentTabId == R.id.nav_player;
-        miniPlayerContainer.setVisibility((hasTrack && !onPlayerTab) ? View.VISIBLE : View.GONE);
-    }
-
     private void requestNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
@@ -292,7 +299,6 @@ public class MainActivity extends AppCompatActivity implements MainHost {
         List<Uri> uris = extractUrisFromResult(intent);
         if (uris.isEmpty()) return;
 
-        // Clear action so configuration changes don't re-trigger
         intent.setAction(null);
 
         repository.importUris(uris, DatabaseHelper.BASE_PLAYLIST_ID, (importedTracks, newCount) -> {
@@ -316,7 +322,7 @@ public class MainActivity extends AppCompatActivity implements MainHost {
                         DatabaseHelper.BASE_PLAYLIST_ID,
                         DatabaseHelper.BASE_PLAYLIST_NAME
                 );
-                switchToPlayerTab();
+                openFullPlayer();
             });
         });
     }
@@ -371,12 +377,10 @@ public class MainActivity extends AppCompatActivity implements MainHost {
     }
 
     @Override
-    public void switchToPlayerTab() {
-        if (bottomNav.getSelectedItemId() != R.id.nav_player) {
-            bottomNav.setSelectedItemId(R.id.nav_player);
-        } else {
-            showTabFragment(R.id.nav_player);
+    public void openFullPlayer() {
+        Fragment existing = getSupportFragmentManager().findFragmentByTag(FullPlayerBottomSheet.TAG);
+        if (existing == null) {
+            new FullPlayerBottomSheet().show(getSupportFragmentManager(), FullPlayerBottomSheet.TAG);
         }
     }
 }
-

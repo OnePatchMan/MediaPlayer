@@ -9,6 +9,7 @@ import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.PopupMenu;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -116,11 +117,21 @@ public class LibraryFragment extends Fragment {
             applyFilter();
         });
 
+        repository.getTrackPositionsLiveData().observe(getViewLifecycleOwner(), positions ->
+                adapter.setTrackPositions(positions));
+
         repository.getImportingLiveData().observe(getViewLifecycleOwner(), importing ->
                 progressImporting.setVisibility(Boolean.TRUE.equals(importing) ? View.VISIBLE : View.GONE));
 
         playerViewModel.getCurrentTrackId().observe(getViewLifecycleOwner(), id ->
                 adapter.setActiveTrackId(id != null ? id : -1L));
+
+        playerViewModel.getPositionMs().observe(getViewLifecycleOwner(), pos -> {
+            Long dur = playerViewModel.getDurationMs().getValue();
+            if (pos != null) {
+                adapter.updateActivePlaybackProgress(pos, dur != null ? dur : 0L);
+            }
+        });
     }
 
     private void applyFilter() {
@@ -150,22 +161,26 @@ public class LibraryFragment extends Fragment {
                 break;
             }
         }
+        // Start playback without opening full-screen player
         playerViewModel.playTracks(
                 allBaseTracks,
                 idx,
                 DatabaseHelper.BASE_PLAYLIST_ID,
                 DatabaseHelper.BASE_PLAYLIST_NAME
         );
-        if (getActivity() instanceof MainHost) {
-            ((MainHost) getActivity()).switchToPlayerTab();
-        }
     }
 
     private void showTrackMenu(Track track, View anchor) {
         PopupMenu popup = new PopupMenu(requireContext(), anchor);
         popup.getMenu().add(0, 1, 0, "Воспроизвести");
         popup.getMenu().add(0, 2, 1, "Добавить в плейлист");
-        popup.getMenu().add(0, 3, 2, "Удалить из библиотеки");
+        popup.getMenu().add(0, 3, 2,
+                track.isAudiobook() ? "Снять отметку аудиокниги" : "Отметить как аудиокнигу");
+        if (track.isAudiobook() && track.getLastPositionMs() > 0) {
+            popup.getMenu().add(0, 4, 3, "Сбросить прогресс книги");
+        }
+        popup.getMenu().add(0, 5, 4, "Удалить из библиотеки");
+
         popup.setOnMenuItemClickListener(item -> {
             int id = item.getItemId();
             if (id == 1) {
@@ -175,6 +190,25 @@ public class LibraryFragment extends Fragment {
                 PlaylistDialogs.showAddTrackToPlaylistDialog(requireContext(), repository, track);
                 return true;
             } else if (id == 3) {
+                boolean next = !track.isAudiobook();
+                repository.setTrackAudiobookAsync(track.getId(), next, () -> {
+                    if (isAdded()) {
+                        Toast.makeText(
+                                requireContext(),
+                                next ? "Отмечено как аудиокнига" : "Отметка аудиокниги снята",
+                                Toast.LENGTH_SHORT
+                        ).show();
+                    }
+                });
+                return true;
+            } else if (id == 4) {
+                repository.resetTrackPositionAsync(track.getId(), () -> {
+                    if (isAdded()) {
+                        Toast.makeText(requireContext(), "Прогресс сброшен", Toast.LENGTH_SHORT).show();
+                    }
+                });
+                return true;
+            } else if (id == 5) {
                 new MaterialAlertDialogBuilder(requireContext())
                         .setTitle("Удалить трек?")
                         .setMessage("«" + track.getTitle() + "» будет удалён из базового списка и всех плейлистов.")
@@ -189,4 +223,3 @@ public class LibraryFragment extends Fragment {
         popup.show();
     }
 }
-
